@@ -1,0 +1,6 @@
+.DS_Store
+.env
+.env.*
+*.local
+resume.md
+role.md
