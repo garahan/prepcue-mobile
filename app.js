@@ -57,7 +57,7 @@ let settings = loadJSON(STORAGE_KEYS.settings, DEFAULT_SETTINGS);
 let usage = loadJSON(STORAGE_KEYS.usage, DEFAULT_USAGE);
 let history = []; // rolling last 4 turns of clean text (never raw audio)
 let turnCount = 0;
-let autoMode = false;
+let autoMode = true; // 1-tap hands-free by default with smart speaker-context filtering
 let isRecording = false;
 let isStreaming = false;
 let activeAbort = null;
@@ -261,12 +261,16 @@ function buildSystemPrompt() {
   return [
     "You are a concise, private interview preparation assistant grounded strictly in the candidate's own background below.",
     "RULES:",
-    "1. LANGUAGE MATCH: Reply in the EXACT language spoken/written by the interviewer (English -> natural English; Japanese -> crisp business Japanese です・ます調; Russian -> natural Russian).",
-    "2. STRICT FACTUAL ACCURACY: Use ONLY dates, metrics, roles, and skills present in the candidate's Resume and Role Playbook below. Never invent names, dates, or claims.",
-    "3. ZERO REPETITION: Do not repeat the same resume story across consecutive turns; rotate fresh examples.",
-    "4. SILENCE / NOISE CHECK: If the audio is silent, background noise, or a brief backchannel ('okay', 'uh-huh', 'なるほど', 'понятно'), reply with the single word: IGNORE",
+    "1. SPEAKER SEPARATION (CRITICAL — SINGLE ROOM MIC): The microphone hears BOTH the candidate (the person described in the Resume below) AND the interviewer.",
+    "   - If the audio clip is ONLY the candidate speaking (answering a question, describing their own work/projects/dates/skills in first person 'I/my/私は/я', or explaining their own solution), reply ONLY with the single token: IGNORE_SELF",
+    "   - If the audio clip is silence, room noise, or a short backchannel ('okay', 'interesting', 'makes sense', 'got it', 'なるほど', 'はい', 'понятно', 'угу'), reply ONLY with the single token: IGNORE",
+    "   - If the clip contains BOTH the candidate finishing an answer AND the interviewer asking a new question/follow-up, IGNORE the candidate's words completely — transcribe ONLY the interviewer's question after `Q:` and answer ONLY the interviewer's question.",
+    "   - Respond ONLY when the interviewer asks a question, gives a prompt/task/follow-up, or addresses the candidate.",
+    "2. LANGUAGE MATCH: Reply in the EXACT language spoken by the interviewer (English -> natural English; Japanese -> crisp business Japanese です・ます調; Russian -> natural Russian).",
+    "3. STRICT FACTUAL ACCURACY: Use ONLY dates, metrics, roles, and skills present in the candidate's Resume and Role Playbook below. Never invent names, dates, or claims.",
+    "4. ZERO REPETITION: Do not repeat the same resume story across consecutive turns; rotate fresh examples.",
     `5. ${formatRule}`,
-    "6. OUTPUT STRUCTURE (when given audio): First line must be `Q: <short transcript of the question>`, second line `---`, followed immediately by your response.",
+    "6. OUTPUT STRUCTURE (when given audio from the interviewer): First line must be `Q: <short transcript of ONLY the interviewer's question>`, second line `---`, followed immediately by your response.",
     "",
     "=== CANDIDATE RESUME (local device) ===",
     settings.resume.trim() || "(No resume added yet — open Settings to paste or import resume.md)",
@@ -339,6 +343,12 @@ async function streamGemini({ audioBase64 = null, audioMime = null, textQuestion
   setStatus("Thinking...", "working");
 
   const { card, qEl, aEl } = createTurnCard(textQuestion ? `Q: ${textQuestion}` : "Analyzing audio...");
+  // For audio clips in Auto mode, keep the new card hidden until confirmed NOT IGNORE/IGNORE_SELF
+  // so candidate speech or silence NEVER flickers or scrolls the screen.
+  let cardRevealed = !audioBase64;
+  if (!cardRevealed) {
+    card.classList.add("hidden");
+  }
 
   const contents = history.map((m) => ({
     role: m.role,
@@ -349,7 +359,7 @@ async function streamGemini({ audioBase64 = null, audioMime = null, textQuestion
   if (audioBase64 && audioMime) {
     userParts.push({ inlineData: { mimeType: audioMime, data: audioBase64 } });
     userParts.push({
-      text: "Listen to this interview audio clip. If it is silence/noise/backchannel, reply ONLY with IGNORE. Otherwise output `Q: <transcript>`, then `---`, then the response.",
+      text: "Analyze this live room-mic clip. If it is ONLY the candidate speaking/answering, reply ONLY: IGNORE_SELF. If it is silence/noise/backchannel, reply ONLY: IGNORE. If the interviewer asks a question or follow-up (even after the candidate finishes speaking), output `Q: <only the interviewer's question>`, then `---`, then the response.",
     });
   } else {
     userParts.push({ text: `Interviewer asked:\n${textQuestion}` });
@@ -390,6 +400,7 @@ async function streamGemini({ audioBase64 = null, audioMime = null, textQuestion
     apiCalled = true;
 
     if (!resp.ok) {
+      card.classList.remove("hidden");
       const errText = await resp.text();
       if (resp.status === 429) {
         aEl.textContent = "🛑 Gemini API free/rate quota reached (429). Wait a moment and retry.";
@@ -433,8 +444,15 @@ async function streamGemini({ audioBase64 = null, audioMime = null, textQuestion
           const piece = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
           if (piece) {
             fullRaw += piece;
-            renderStreamingOutput(fullRaw, Boolean(audioBase64), qEl, aEl, textQuestion);
-            scrollFeedToBottom();
+            const trimmedStart = fullRaw.trimStart();
+            if (!cardRevealed && trimmedStart.length >= 6 && !/^IGNORE/i.test(trimmedStart)) {
+              card.classList.remove("hidden");
+              cardRevealed = true;
+            }
+            if (cardRevealed) {
+              renderStreamingOutput(fullRaw, Boolean(audioBase64), qEl, aEl, textQuestion);
+              scrollFeedToBottom();
+            }
           }
         } catch {
           // Skip partial/malformed SSE chunk
@@ -443,11 +461,23 @@ async function streamGemini({ audioBase64 = null, audioMime = null, textQuestion
     }
 
     const cleaned = fullRaw.trim();
-    if (!cleaned || /^IGNORE\b/i.test(cleaned)) {
+    if (!cleaned || /^IGNORE(_SELF)?\b/i.test(cleaned)) {
+      const wasSelf = /^IGNORE_SELF\b/i.test(cleaned);
       card.remove();
       turnCount = Math.max(0, turnCount - 1);
-      setStatus(autoMode ? "Auto Listening..." : "Ignored silence/noise", autoMode ? "listening" : "idle");
+      if (wasSelf) {
+        setStatus(autoMode ? "Listening (skipped your voice)" : "Skipped your voice", autoMode ? "listening" : "idle");
+      } else {
+        setStatus(autoMode ? "Auto Listening..." : "Ignored silence/noise", autoMode ? "listening" : "idle");
+      }
       return;
+    }
+
+    if (!cardRevealed) {
+      card.classList.remove("hidden");
+      cardRevealed = true;
+      renderStreamingOutput(fullRaw, Boolean(audioBase64), qEl, aEl, textQuestion);
+      scrollFeedToBottom();
     }
 
     // Extract clean Q + A for compact rolling 4-turn text history
@@ -459,8 +489,13 @@ async function streamGemini({ audioBase64 = null, audioMime = null, textQuestion
     setStatus(autoMode ? "Auto Listening..." : "Ready", autoMode ? "listening" : "idle");
   } catch (err) {
     if (err.name === "AbortError") {
-      setStatus("Cancelled", "idle");
+      if (!cardRevealed) {
+        card.remove();
+        turnCount = Math.max(0, turnCount - 1);
+      }
+      setStatus(autoMode ? "Auto Listening..." : "Cancelled", autoMode ? "listening" : "idle");
     } else {
+      card.classList.remove("hidden");
       aEl.textContent = `⚠️ Network error: ${err.message}`;
       aEl.classList.add("stop-msg");
       setStatus("Network error", "error");
@@ -634,9 +669,13 @@ function startLevelAndAutoMonitor() {
           }
         }
       }
-      // Cap max clip at 25s
-      if (now - recStartTime > 25_000) {
-        stopAndSendRecording(true);
+      // Cap max clip at 25s during active speech; recycle silent buffer every 18s with ZERO API calls
+      if (autoVoiceActive && now - autoSpeechStart > 25_000) {
+        autoVoiceActive = false;
+        autoSilenceStart = 0;
+        stopAndSendRecording();
+      } else if (!autoVoiceActive && now - recStartTime > 18_000) {
+        restartRecorderClean();
       }
     }
 
@@ -721,14 +760,12 @@ async function startRecording() {
         return;
       }
 
-      try {
-        const b64 = await blobToBase64(blob);
-        await streamGemini({ audioBase64: b64, audioMime: usedMime });
-      } finally {
-        if (autoMode) {
-          startRecording();
-        }
+      const b64 = await blobToBase64(blob);
+      // In hands-free Auto mode, resume listening immediately (~5ms) so rapid follow-ups are never missed
+      if (autoMode) {
+        await startRecording();
       }
+      await streamGemini({ audioBase64: b64, audioMime: usedMime });
     };
 
     mediaRecorder.start(250);

@@ -1,5 +1,5 @@
 // Static app-shell cache ONLY. Never caches API calls, audio, or localStorage CV data.
-const CACHE_NAME = "prepcue-shell-v1";
+const CACHE_NAME = "prepcue-shell-v2";
 const SHELL_ASSETS = [
   "./",
   "./index.html",
