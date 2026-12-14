@@ -1,24 +1,25 @@
-# PrepCue — Private Mobile PWA (Zero-Server, On-Device CV)
+# PrepCue
 
-Standalone iPhone/mobile Progressive Web App (PWA) designed to deploy to **Vercel** in 60 seconds with **zero personal data in GitHub or Vercel**:
+A small, private mobile PWA I built for interview prep on my iPhone. It listens to a question (or takes typed input) and returns quick, grounded talking points based on my own resume and role notes, with no backend server and no personal data stored in GitHub or Vercel.
 
-- **Your CV (`resume.md`, `role.md`) and Gemini API key stay 100% on your iPhone** (`localStorage`).
-- **Zero backend server:** Streams audio/text directly over HTTPS from your iPhone to Google's `gemini-3.5-flash-lite` API (CORS-enabled).
-- **Hard Spend Cap:** Built-in pre-flight \$10.00 spending cap (conservative ~15% padded rates) + optional request cap.
-- **Native iPhone Audio Capture:** Sends recorded `audio/mp4` directly to Gemini's native audio modality (EN / JA / RU, no Whisper server required), with both **Tap to Listen → Tap to Answer** and **Auto-Pause** modes.
-- **Home Screen Icon:** Add via Safari → Share → **Add to Home Screen** for full-screen dark mode + Screen Wake Lock.
+## How it works
 
-## Deploy to Vercel (3 Steps)
+- Your `resume.md`, `role.md`, and Gemini API key stay on your phone in `localStorage`.
+- Audio (`audio/mp4`) or text goes straight from Safari to Google's `gemini-3.5-flash-lite` API over HTTPS.
+- Includes tap-to-listen and hands-free auto-pause modes with speaker-context filtering.
+- Built-in spend cap (default \$10.00) and optional request limit so API usage stays predictable.
+- Installable to the iPhone Home Screen with dark mode and Screen Wake Lock.
 
-1. Push this folder to a new **GitHub** repository (it contains zero personal data or keys).
-2. Import that repository in [vercel.com/new](https://vercel.com/new) → **Framework Preset: Other** → click **Deploy** (no build command or environment variables needed).
-3. On your **iPhone Safari**:
-   - Open your deployed `https://<your-app>.vercel.app` URL.
-   - Tap **Share → Add to Home Screen** → open the **PrepCue** icon.
-   - Tap the **⚙️ Settings** icon → paste your Gemini API key and import/paste your `resume.md` & `role.md` (e.g., AirDrop both `.md` files from your Mac to iPhone Files, then tap **Import File**).
+## Deploying to Vercel
 
-## Local Preview on Mac
+1. Import this repository in [vercel.com/new](https://vercel.com/new) with **Framework Preset: Other** (no build step or env vars needed).
+2. Open the deployed URL in iPhone Safari and tap **Share -> Add to Home Screen**.
+3. Open **Settings**, add your Gemini API key, and import or paste your `resume.md` and `role.md`.
+
+## Running locally
+
 ```bash
 python3 -m http.server 8080
 ```
-Then open `http://localhost:8080` in Safari/Chrome.
+
+Then open [http://localhost:8080](http://localhost:8080).
